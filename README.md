@@ -21,23 +21,12 @@
 gray plugin install prompt
 ```
 
-One sidecar for everything that shapes the prompt: the prompt files this
-plugin has always injected, and the four input plugins that were
-`gray-input`, each kept as a **part** that can be switched on or off on its
-own.
+Two parts, each switched on or off on its own:
 
-| Part | Was | Hook | Commands | State |
+| Part | On by default | What it does | Command | Files |
 |---|---|---|---|---|
-| `custom` | `gray-prompt` | `prompt/context` | `/prompt` | `~/.gray/prompt/custom.md`, `<cwd>/.gray-prompt.md` |
-| `snippets` | `gray-snippets` | `input/submit`, `prompt/context` | `/snip` | `~/.gray/snippets/snippets.json` |
-| `commands` | `gray-commands` | — | `/cmd` | `~/.gray/commands/*.md` |
-| `preset` | `gray-preset` | — | `/preset` | `~/.gray/presets/*.md` |
-| `transform` | `gray-transform` | `input/submit` | `/transform` | `~/.gray/transform/rules.json` |
-| `inline-bash` | `gray-inline-bash` | `input/submit` | `/inline` | `~/.gray/inline-bash/disabled` |
-
-`custom` is **on by default**; the other parts are **off by default**,
-so installing this bundle changes nothing until you turn one on. There is no
-overview command: `/prompt` belongs to `custom` and means what it always did.
+| `custom` | yes | Adds your prompt files to every session | `/prompt` | `~/.gray/prompt/custom.md`, `<cwd>/.gray-prompt.md` |
+| `snippets` | no | Saved text you drop into a message with `@name` | `/snip` | `~/.gray/snippets/snippets.json` |
 
 ## The `custom` part
 
@@ -56,58 +45,31 @@ actually injected: source paths and byte sizes.
 
 `/snip save py use python3, not python` saves a snippet, and `@py` in any later
 message becomes that text. `/snip list`, `/snip show <name>` and `/snip del
-<name>` do the rest, and `@@` writes a plain `@`. Snippets run last in the
-chain, so what one says is never read as a command.
+<name>` do the rest, and `@@` writes a plain `@`.
 
 This was the `snippets` plugin. Anyone who had it keeps it: updating moves them
 here with that part on, and their saved snippets stay where they are.
 
 ## Turning parts on and off
 
-Parts are toggled through gray core, which is the only writer of the state file
-`$GRAY_HOME/plugins/parts.json` (overrides only):
-
 ```sh
-gray plugin parts prompt              # table: part, on/off, default, description
-gray plugin enable prompt/inline-bash # also: gray plugin enable inline-bash
+gray plugin parts prompt             # what is on
+gray plugin enable prompt/snippets
 gray plugin disable prompt/custom
 ```
 
-The file itself holds only overrides, so anything absent keeps its default:
+## Moving from the older parts
 
-```json
-{ "prompt": { "commands": true, "transform": true } }
-```
+Version 0.4 dropped four parts that were off by default. Their files are left
+where they are.
 
-A disabled part contributes nothing to the manifest — no slash commands, no
-hooks, no capabilities — and never sees a request. Enabled parts keep the
-commands, state directories and behaviour they had as standalone plugins.
-
-## The `input/submit` chain
-
-Submitted text passes through the enabled stages in a fixed order:
-
-```
-commands → preset → transform → inline-bash → snippets
-```
-
-Each stage sees the text the previous stage produced. A `{text}` result
-rewrites the input and passes it on. `{handled: true}` swallows the input and
-stops the chain. `{}` passes the input through unchanged. commands and preset
-have no `input/submit` hook upstream, so for now they always pass. Because
-the chain is ordered, a transform rule can produce a shell line for
-inline-bash. For example, `{"prefix":"?sh","rewrite":"!{rest}"}` makes
-`?sh ls` run `ls` inline.
-
-Capabilities are the union of the enabled parts: `host.say` (transform,
-inline-bash) and `host.ask` (the `/cmd` and `/preset` pickers). None of the
-parts registers tools.
-
-## Wire methods
-
-`plugin/manifest` · `prompt/context` (hook) · `input/submit` (hook) ·
-`command/run` (`/prompt`, `/cmd`, `/preset`, `/transform`, `/inline`) ·
-`plugin/shutdown`
+- **`commands` (`/cmd`) and `preset` (`/preset`):** Gray reads
+  `~/.gray/prompts/*.md` itself now, and each file is a command of its own.
+  `mkdir -p ~/.gray/prompts && mv ~/.gray/commands/*.md ~/.gray/presets/*.md
+  ~/.gray/prompts/` turns `/cmd review` into `/review`.
+- **`transform` (`/transform`):** use a snippet for text you reuse. Rules that
+  rewrote words on their own have no replacement.
+- **`inline-bash` (`/inline`):** no replacement. Ask the agent to run it.
 
 ## Install
 
@@ -129,7 +91,7 @@ republish a version.
 
 ## Tags
 
-`gray` `plugin` `prompt` `commands` `preset` `transform` `inline-bash` `rust`
+`gray` `plugin` `prompt` `snippets` `rust`
 
 ---
 Part of the [gray](https://github.com/vstaln/gray) plugin ecosystem —
