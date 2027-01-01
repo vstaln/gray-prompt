@@ -165,8 +165,6 @@ mod tests {
         }
     }
 
-    /// Env vars are process-global: serialize the tests that set GRAY_HOME.
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
     struct EnvGuard;
     impl EnvGuard {
         fn set_home(dir: &TempDir) -> Self {
@@ -190,7 +188,7 @@ mod tests {
 
     #[test]
     fn injects_nothing_when_no_files() {
-        let _lock = ENV_LOCK.lock().unwrap();
+        let _lock = crate::parts::env_lock();
         let home = TempDir::new();
         let _g = EnvGuard::set_home(&home);
         let cwd = TempDir::new();
@@ -207,7 +205,7 @@ mod tests {
 
     #[test]
     fn injects_global_and_project_files() {
-        let _lock = ENV_LOCK.lock().unwrap();
+        let _lock = crate::parts::env_lock();
         let home = TempDir::new();
         let _g = EnvGuard::set_home(&home);
         std::fs::create_dir_all(home.0.join("prompt")).unwrap();
@@ -225,7 +223,7 @@ mod tests {
 
     #[test]
     fn caps_each_file_at_8kib() {
-        let _lock = ENV_LOCK.lock().unwrap();
+        let _lock = crate::parts::env_lock();
         let home = TempDir::new();
         let _g = EnvGuard::set_home(&home);
         let cwd = TempDir::new();
