@@ -2,7 +2,7 @@
 //!
 //!
 //! `input/submit` is a CHAIN in fixed order:
-//!   commands → preset → transform → inline-bash
+//!   commands → preset → transform → inline-bash → snippets
 //! Each stage gets the text the previous stage produced. `{text}` rewrites
 //! the input and moves on, `{handled: true}` swallows it and stops the
 //!
@@ -29,6 +29,9 @@ mod inlinebash;
 #[path = "mods/preset.rs"]
 mod preset;
 #[allow(dead_code)]
+#[path = "mods/snippets.rs"]
+mod snippets;
+#[allow(dead_code)]
 #[path = "mods/transform.rs"]
 mod transform;
 
@@ -42,6 +45,11 @@ const PARTS: &[parts::Part] = &[
         name: "custom",
         default: true,
         description: "layered prompt files: ~/.gray/prompt/custom.md and <cwd>/.gray-prompt.md",
+    },
+    parts::Part {
+        name: "snippets",
+        default: false,
+        description: "save text with /snip and drop it into a message with @name",
     },
     parts::Part {
         name: "commands",
@@ -86,8 +94,9 @@ fn manifest(parts: &parts::Parts) -> Value {
     let mut hooks: Vec<Value> = Vec::new();
     let mut capabilities: Vec<Value> = Vec::new();
     let mut descriptions = serde_json::Map::new();
-    let owned: [(&str, Value); 5] = [
+    let owned: [(&str, Value); 6] = [
         ("custom", custom::manifest_custom()),
+        ("snippets", snippets::manifest()),
         ("commands", commands::manifest_commands()),
         ("preset", preset::manifest_preset()),
         ("transform", transform::manifest_transform()),
@@ -185,6 +194,7 @@ fn stage_result(host: &Host, module: &str, req: &Value) -> Option<Value> {
 fn dispatch(host: &Host, module: &str, req: &Value) -> (Option<Value>, bool) {
     match module {
         "custom" => custom::handle_custom(req),
+        "snippets" => snippets::handle_snippets(req),
         "commands" => {
             let dir = commands::commands_dir();
             let mut ask = |qs: &[Value]| host.ask(json!({ "questions": qs, "blocking": true }));
@@ -209,11 +219,13 @@ fn dispatch(host: &Host, module: &str, req: &Value) -> (Option<Value>, bool) {
     }
 }
 
-/// Fixed `input/submit` chain order.
-const SUBMIT_CHAIN: [&str; 4] = ["commands", "preset", "transform", "inlinebash"];
+/// Fixed `input/submit` chain order. Snippets come last, so what a snippet
+/// says is never read again as a command or a rewrite.
+const SUBMIT_CHAIN: [&str; 5] = ["commands", "preset", "transform", "inlinebash", "snippets"];
 
-const MODULE_PARTS: [(&str, &str); 5] = [
+const MODULE_PARTS: [(&str, &str); 6] = [
     ("custom", "custom"),
+    ("snippets", "snippets"),
     ("commands", "commands"),
     ("preset", "preset"),
     ("transform", "transform"),
@@ -265,6 +277,7 @@ fn input_submit(host: &Host, req: &Value, parts: &parts::Parts) -> Value {
 fn command_owner(name: &str, parts: &parts::Parts) -> Option<&'static str> {
     let module = match name {
         "/prompt" => "custom",
+        "/snip" => "snippets",
         "/cmd" => "commands",
         "/preset" => "preset",
         "/transform" => "transform",
@@ -284,14 +297,24 @@ fn handle(host: &Host, req: &Value, parts: &parts::Parts) -> (Option<Value>, boo
     let result = match method {
         "plugin/manifest" => manifest(parts),
         "prompt/context" => {
-            if parts.on("custom") {
-                stage_result(host, "custom", req).unwrap_or_else(|| json!({}))
-            } else {
+            let texts: Vec<String> = ["custom", "snippets"]
+                .into_iter()
+                .filter(|m| parts.on(module_part(m)))
+                .filter_map(|m| stage_result(host, m, req))
+                .filter_map(|r| r["text"].as_str().map(str::to_string))
+                .filter(|t| !t.is_empty())
+                .collect();
+            if texts.is_empty() {
                 json!({})
+            } else {
+                json!({ "text": texts.join("\n\n") })
             }
         }
         "input/submit" => {
-            if !parts.on("transform") && !parts.on("inline-bash") {
+            if !["transform", "inline-bash", "snippets"]
+                .iter()
+                .any(|p| parts.on(p))
+            {
                 return (Some(json!({ "id": id, "result": {} })), false);
             }
             input_submit(host, req, parts)
@@ -317,6 +340,20 @@ fn main() -> std::io::Result<()> {
     let parts = parts::Parts::load("prompt", PARTS);
     if std::env::args().nth(1).as_deref() == Some("manifest") {
         println!("{}", manifest(&parts));
+        return Ok(());
+    }
+    // `gray snippets save …` reaches a merged plugin with the part's name in
+    // front.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if parts.on("snippets") && matches!(args.first().map(String::as_str), Some("snippets" | "snip"))
+    {
+        match snippets::cli(&args[1..]) {
+            Ok(text) => println!("{text}"),
+            Err(text) => {
+                eprintln!("{text}");
+                std::process::exit(1);
+            }
+        }
         return Ok(());
     }
     let host = Host {
@@ -361,4 +398,65 @@ fn main() -> std::io::Result<()> {
     }
     // Detached stdin pump; returning ends the process with it.
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn host() -> Host {
+        Host {
+            out: Arc::new(Mutex::new(std::io::stdout())),
+            pending: Arc::new(Mutex::new(HashMap::new())),
+            counter: Mutex::new(0),
+        }
+    }
+
+    fn call(on: &[&'static str], method: &str, params: Value) -> Value {
+        handle(
+            &host(),
+            &json!({ "id": 1, "method": method, "params": params }),
+            &parts::Parts::with(on),
+        )
+        .0
+        .unwrap()["result"]
+            .clone()
+    }
+
+    #[test]
+    fn snippets_are_offered_only_while_their_part_is_on() {
+        let m = manifest(&parts::Parts::with(&["custom"]));
+        assert_eq!(m["commands"], json!(["/prompt"]));
+        assert_eq!(m["hooks"], json!(["prompt/context"]));
+        let m = manifest(&parts::Parts::with(&["custom", "snippets"]));
+        assert_eq!(m["commands"], json!(["/prompt", "/snip"]));
+        assert_eq!(m["hooks"], json!(["prompt/context", "input/submit"]));
+        assert!(PARTS.iter().any(|p| p.name == "snippets" && !p.default));
+    }
+
+    #[test]
+    fn a_saved_snippet_expands_in_a_message_and_is_named_to_the_model() {
+        let home = std::env::temp_dir().join(format!("gray-prompt-snip-{}", std::process::id()));
+        let _env = parts::env_lock();
+        let before = std::env::var_os("GRAY_HOME");
+        unsafe { std::env::set_var("GRAY_HOME", &home) };
+        let on = ["snippets"];
+        let saved = call(
+            &on,
+            "command/run",
+            json!({ "name": "/snip", "argv": ["save", "py", "use", "python3"] }),
+        );
+        let sent = call(&on, "input/submit", json!({ "text": "review @py please" }));
+        let context = call(&on, "prompt/context", json!({}));
+        let off = call(&[], "input/submit", json!({ "text": "review @py please" }));
+        match before {
+            Some(v) => unsafe { std::env::set_var("GRAY_HOME", v) },
+            None => unsafe { std::env::remove_var("GRAY_HOME") },
+        }
+        let _ = std::fs::remove_dir_all(&home);
+        assert!(saved["text"].as_str().unwrap().contains("saved @py"));
+        assert_eq!(sent["text"], "review use python3 please");
+        assert!(context["text"].as_str().unwrap().contains("@py"));
+        assert_eq!(off, json!({}));
+    }
 }

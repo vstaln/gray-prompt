@@ -43,6 +43,13 @@ impl Parts {
         }
     }
 
+    #[cfg(test)]
+    pub fn with(names: &[&'static str]) -> Self {
+        Self {
+            on: names.iter().map(|n| (*n, true)).collect(),
+        }
+    }
+
     pub fn on(&self, name: &str) -> bool {
         self.on.get(name).copied().unwrap_or(false)
     }
@@ -61,4 +68,12 @@ impl Parts {
                 .collect(),
         )
     }
+}
+
+/// Tests that point GRAY_HOME somewhere take this first: the environment is
+/// shared by the whole test process.
+#[cfg(test)]
+pub(crate) fn env_lock() -> std::sync::MutexGuard<'static, ()> {
+    static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ENV.lock().unwrap_or_else(|e| e.into_inner())
 }

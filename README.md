@@ -29,12 +29,13 @@ own.
 | Part | Was | Hook | Commands | State |
 |---|---|---|---|---|
 | `custom` | `gray-prompt` | `prompt/context` | `/prompt` | `~/.gray/prompt/custom.md`, `<cwd>/.gray-prompt.md` |
+| `snippets` | `gray-snippets` | `input/submit`, `prompt/context` | `/snip` | `~/.gray/snippets/snippets.json` |
 | `commands` | `gray-commands` | — | `/cmd` | `~/.gray/commands/*.md` |
 | `preset` | `gray-preset` | — | `/preset` | `~/.gray/presets/*.md` |
 | `transform` | `gray-transform` | `input/submit` | `/transform` | `~/.gray/transform/rules.json` |
 | `inline-bash` | `gray-inline-bash` | `input/submit` | `/inline` | `~/.gray/inline-bash/disabled` |
 
-`custom` is **on by default**; the four input parts are **off by default**,
+`custom` is **on by default**; the other parts are **off by default**,
 so installing this bundle changes nothing until you turn one on. There is no
 overview command: `/prompt` belongs to `custom` and means what it always did.
 
@@ -50,6 +51,16 @@ order:
 Each file is capped at 8 KiB. When nothing is found, the hook returns `{}`
 and injects nothing. `/prompt` lists what the last `prompt/context` call
 actually injected: source paths and byte sizes.
+
+## The `snippets` part
+
+`/snip save py use python3, not python` saves a snippet, and `@py` in any later
+message becomes that text. `/snip list`, `/snip show <name>` and `/snip del
+<name>` do the rest, and `@@` writes a plain `@`. Snippets run last in the
+chain, so what one says is never read as a command.
+
+This was the `snippets` plugin. Anyone who had it keeps it: updating moves them
+here with that part on, and their saved snippets stay where they are.
 
 ## Turning parts on and off
 
@@ -77,7 +88,7 @@ commands, state directories and behaviour they had as standalone plugins.
 Submitted text passes through the enabled stages in a fixed order:
 
 ```
-commands → preset → transform → inline-bash
+commands → preset → transform → inline-bash → snippets
 ```
 
 Each stage sees the text the previous stage produced. A `{text}` result
